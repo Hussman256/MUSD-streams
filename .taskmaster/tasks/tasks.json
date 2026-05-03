@@ -1,0 +1,311 @@
+{
+  "master": {
+    "tasks": [
+      {
+        "id": "1",
+        "title": "Project Scaffolding and Environment Setup",
+        "description": "Initialize the monorepo structure with all required directories, install tooling dependencies (Hardhat, OpenZeppelin, dotenv), configure Hardhat for Mezo Testnet, and create .env.example with all required variable stubs.",
+        "details": "1. Create root directory layout: /contracts, /contracts/interfaces, /frontend/src/{components,hooks,pages}, /subgraph/src, /scripts, /test.\n2. Run `npm init -y` in root, then install dev dependencies:\n   `npm install --save-dev hardhat @nomicfoundation/hardhat-toolbox ts-node typescript dotenv`\n   `npm install @openzeppelin/contracts@^5.0.0`\n3. Run `npx hardhat init` to create hardhat.config.ts skeleton, then configure:\n```typescript\n// hardhat.config.ts\nimport { HardhatUserConfig } from 'hardhat/config';\nimport '@nomicfoundation/hardhat-toolbox';\nimport * as dotenv from 'dotenv';\ndotenv.config();\nconst config: HardhatUserConfig = {\n  solidity: { version: '0.8.28', settings: { evmVersion: 'london', optimizer: { enabled: true, runs: 200 } } },\n  networks: {\n    mezotestnet: { url: 'https://rpc.test.mezo.org', chainId: 31611, accounts: [process.env.PRIVATE_KEY!] }\n  }\n};\nexport default config;\n```\n4. Create .env.example with all stubs from PRD (PRIVATE_KEY, MUSD_ADDRESS=0x118917a40FAF1CD7a13dB0Ef56C86De7973Ac503, VAULT_ADDRESS, VEMEZO_ADDRESS, STREAM_ROUTER_ADDRESS, TENDERLY_ACCESS_KEY, TENDERLY_PROJECT_SLUG, GOLDSKY_API_KEY, VITE_* frontend vars, VITE_CHAIN_ID=31611).\n5. Create .env (gitignored) from .env.example.\n6. Add .gitignore with node_modules, .env, artifacts, cache, typechain-types.\n7. Create tsconfig.json with strict mode for both contracts and frontend.",
+        "testStrategy": "Verify directory tree matches PRD spec with `ls -R`. Run `npx hardhat compile` on empty contracts dir — should succeed. Confirm .env.example is committed and .env is listed in .gitignore.",
+        "priority": "high",
+        "dependencies": [],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-01T23:51:40.652Z"
+      },
+      {
+        "id": "2",
+        "title": "Resolve External Contract Addresses and Vault Interface",
+        "description": "Investigate and document the MUSD Savings Vault ABI (ERC-4626 vs custom), sMUSD testnet address, veMEZO contract address, and veBTC address from Mezo Explorer, Discord, and the mezo-org/musd GitHub repo.",
+        "details": "1. Open https://explorer.mezo.org/address/0xb4D498029af77680cD1eF828b967f010d06C51CC → 'Read Contract' tab. Document all visible function signatures. Check for `deposit(uint256,address)`, `redeem(uint256,address,address)`, `previewWithdraw(uint256)` — these indicate ERC-4626 compliance.\n2. Open https://explorer.mezo.org/tokens and search 'sMUSD' to capture testnet address.\n3. Browse https://github.com/mezo-org/musd/tree/main/solidity/deploy/ for output JSON files that list deployed addresses.\n4. Check https://mezo.org/docs/users/resources/contracts-reference/ for veMEZO and veBTC entries.\n5. Record findings in a `/contracts/interfaces/ADDRESSES.md` file:\n```\nMUSD testnet:          0x118917a40FAF1CD7a13dB0Ef56C86De7973Ac503\nsMUSD testnet:         <confirmed address or TBD>\nveMEZO:                <confirmed address or TBD>\nVault interface:       ERC-4626 | custom\n```\n6. Update .env.example VAULT_ADDRESS and VEMEZO_ADDRESS once confirmed.\n7. Create `/contracts/interfaces/IMUSDSavingsVault.sol` — either `import '@openzeppelin/contracts/interfaces/IERC4626.sol';` alias or a custom interface based on ABI findings.",
+        "testStrategy": "Manually verify each resolved address by calling a read function on the Mezo Testnet Explorer. Confirm IMUSDSavingsVault.sol compiles with `npx hardhat compile`. Document any TBD items with a clear TODO comment so downstream tasks are not blocked.",
+        "priority": "high",
+        "dependencies": [
+          "1"
+        ],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-02T00:07:42.909Z"
+      },
+      {
+        "id": "3",
+        "title": "Implement MEZOTier.sol — veMEZO Fee Discount Contract",
+        "description": "Write and test MEZOTier.sol which reads a sender's veMEZO balance and returns whether they qualify for the 50% protocol fee discount.",
+        "details": "```solidity\n// SPDX-License-Identifier: MIT\npragma solidity ^0.8.28;\nimport '@openzeppelin/contracts/access/Ownable.sol';\n\ninterface IVeMEZO {\n    function balanceOf(address account) external view returns (uint256);\n}\n\ninterface IMEZOTier {\n    function hasDiscount(address account) external view returns (bool);\n}\n\ncontract MEZOTier is Ownable, IMEZOTier {\n    IVeMEZO public veMEZO;\n    uint256 public discountThreshold = 1000e18;\n\n    event ThresholdUpdated(uint256 newThreshold);\n    event VeMEZOUpdated(address newVeMEZO);\n\n    constructor(address _veMEZO, address _owner) Ownable(_owner) {\n        require(_veMEZO != address(0), 'Zero address');\n        veMEZO = IVeMEZO(_veMEZO);\n    }\n\n    function hasDiscount(address account) external view returns (bool) {\n        return veMEZO.balanceOf(account) >= discountThreshold;\n    }\n\n    function setDiscountThreshold(uint256 _threshold) external onlyOwner {\n        discountThreshold = _threshold;\n        emit ThresholdUpdated(_threshold);\n    }\n\n    function setVeMEZO(address _veMEZO) external onlyOwner {\n        require(_veMEZO != address(0), 'Zero address');\n        veMEZO = IVeMEZO(_veMEZO);\n        emit VeMEZOUpdated(_veMEZO);\n    }\n}\n```\nAlso create `/contracts/interfaces/IMEZOTier.sol` with just the interface. If veMEZO address is still TBD at test time, use a mock ERC20 in tests.",
+        "testStrategy": "In test/MEZOTier.test.ts: (1) Deploy mock veMEZO ERC20. (2) Deploy MEZOTier with mock address. (3) Assert hasDiscount returns false when balance < 1000e18. (4) Mint 1000e18 to test account, assert hasDiscount returns true. (5) Call setDiscountThreshold(2000e18) as owner, assert threshold changed. (6) Attempt setDiscountThreshold as non-owner — expect revert. (7) Compile with `npx hardhat compile`.",
+        "priority": "high",
+        "dependencies": [
+          "1",
+          "2"
+        ],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-02T22:47:44.090Z"
+      },
+      {
+        "id": "4",
+        "title": "Implement VaultAdapter.sol — MUSD ↔ sMUSD Wrapper",
+        "description": "Write VaultAdapter.sol that wraps the MUSD Savings Vault (ERC-4626 assumed). Exposes deposit(), redeemForAmount(), and redeemAll() for use by StreamRouter.",
+        "details": "```solidity\n// SPDX-License-Identifier: MIT\npragma solidity ^0.8.28;\nimport '@openzeppelin/contracts/interfaces/IERC4626.sol';\nimport '@openzeppelin/contracts/token/ERC20/IERC20.sol';\nimport '@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol';\nimport '@openzeppelin/contracts/access/Ownable.sol';\n\ninterface IVaultAdapter {\n    function deposit(uint256 musdAmount) external returns (uint256 shares);\n    function redeemForAmount(uint256 musdAmount, address to) external returns (uint256 received);\n    function redeemAll(uint256 shares, address to) external returns (uint256 musdAmount);\n    function previewWithdraw(uint256 musdAmount) external view returns (uint256 shares);\n}\n\ncontract VaultAdapter is Ownable, IVaultAdapter {\n    using SafeERC20 for IERC20;\n    IERC20 public immutable musd;\n    IERC4626 public immutable vault;\n    address public streamRouter;\n\n    modifier onlyRouter() {\n        require(msg.sender == streamRouter, 'Only StreamRouter');\n        _;\n    }\n\n    constructor(address _musd, address _vault, address _owner) Ownable(_owner) {\n        require(_musd != address(0) && _vault != address(0), 'Zero address');\n        musd = IERC20(_musd);\n        vault = IERC4626(_vault);\n    }\n\n    function setStreamRouter(address _router) external onlyOwner {\n        streamRouter = _router;\n    }\n\n    function deposit(uint256 musdAmount) external onlyRouter returns (uint256 shares) {\n        musd.safeTransferFrom(msg.sender, address(this), musdAmount);\n        musd.safeApprove(address(vault), musdAmount);\n        shares = vault.deposit(musdAmount, address(this));\n    }\n\n    function redeemForAmount(uint256 musdAmount, address to) external onlyRouter returns (uint256 received) {\n        uint256 shares = vault.previewWithdraw(musdAmount);\n        received = vault.redeem(shares, to, address(this));\n    }\n\n    function redeemAll(uint256 shares, address to) external onlyRouter returns (uint256 musdAmount) {\n        musdAmount = vault.redeem(shares, to, address(this));\n    }\n\n    function previewWithdraw(uint256 musdAmount) external view returns (uint256 shares) {\n        return vault.previewWithdraw(musdAmount);\n    }\n}\n```\nAlso create `/contracts/interfaces/IVaultAdapter.sol`.",
+        "testStrategy": "In test/VaultAdapter.test.ts: (1) Deploy mock ERC20 (MUSD) and mock ERC-4626 vault returning 1:1 rate. (2) Deploy VaultAdapter. (3) Test deposit() transfers MUSD and returns correct shares. (4) Test redeemForAmount() uses previewWithdraw then redeem. (5) Test redeemAll() redeems all shares to target address. (6) Test onlyRouter modifier blocks unauthorized callers. (7) Test zero-address rejection in constructor.",
+        "priority": "high",
+        "dependencies": [
+          "1",
+          "2"
+        ],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-02T22:48:16.734Z"
+      },
+      {
+        "id": "5",
+        "title": "Implement StreamRouter.sol — Core Stream Management Contract",
+        "description": "Write the primary StreamRouter.sol contract with createStream, pull, cancelStream, pauseStream, resumeStream, and collectFees functions, including the Stream struct mapping and all business logic rules.",
+        "details": "```solidity\n// SPDX-License-Identifier: MIT\npragma solidity ^0.8.28;\nimport '@openzeppelin/contracts/token/ERC20/IERC20.sol';\nimport '@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol';\nimport '@openzeppelin/contracts/utils/ReentrancyGuard.sol';\nimport '@openzeppelin/contracts/access/Ownable.sol';\nimport './interfaces/IVaultAdapter.sol';\nimport './interfaces/IMEZOTier.sol';\n\ncontract StreamRouter is ReentrancyGuard, Ownable {\n    using SafeERC20 for IERC20;\n\n    struct Stream {\n        address sender;\n        address recipient;\n        uint256 amountPerPeriod;\n        uint256 periodSeconds;\n        uint256 startTime;\n        uint256 endTime;\n        uint256 lastPulledAt;\n        uint256 gracePeriodSeconds;\n        uint256 smusdShares;\n        uint256 missedPulls;\n        bool active;\n        bool paused;\n    }\n\n    IERC20 public immutable musd;\n    IVaultAdapter public immutable vaultAdapter;\n    IMEZOTier public immutable mezotier;\n\n    uint256 public nextStreamId = 1;\n    uint256 public FEE_BPS = 10;          // 10 bps = 0.10%\n    uint256 public DISCOUNT_BPS = 5;      // 5 bps with veMEZO\n    uint256 public constant MAX_BPS = 10000;\n    uint256 public constant DEFAULT_GRACE = 604800; // 7 days\n    uint256 public constant MAX_BATCH = 200;\n    uint256 public accumulatedFees;\n\n    mapping(uint256 => Stream) public streams;\n\n    // Custom errors\n    error TooEarly();\n    error NotSender();\n    error StreamNotActive();\n    error StreamPaused();\n    error InvalidParams();\n\n    // Events\n    event StreamCreated(uint256 indexed streamId, address indexed sender, address indexed recipient, uint256 amountPerPeriod, uint256 periodSeconds);\n    event PullExecuted(uint256 indexed streamId, uint256 amount, uint256 fee, uint256 timestamp);\n    event StreamCancelled(uint256 indexed streamId, uint256 returnedAmount);\n    event StreamPaused(uint256 indexed streamId);\n    event StreamResumed(uint256 indexed streamId);\n\n    constructor(address _musd, address _vaultAdapter, address _mezotier, address _owner) Ownable(_owner) {\n        require(_musd != address(0) && _vaultAdapter != address(0) && _mezotier != address(0), 'Zero address');\n        musd = IERC20(_musd);\n        vaultAdapter = IVaultAdapter(_vaultAdapter);\n        mezotier = IMEZOTier(_mezotier);\n    }\n\n    function createStream(\n        address recipient,\n        uint256 amountPerPeriod,\n        uint256 periodSeconds,\n        uint256 numPeriods,       // 0 = perpetual (endTime = 0)\n        uint256 gracePeriodSeconds\n    ) external nonReentrant returns (uint256 streamId) {\n        if (recipient == address(0)) revert InvalidParams();\n        if (amountPerPeriod == 0) revert InvalidParams();\n        if (periodSeconds < 60) revert InvalidParams();\n\n        uint256 totalDeposit = numPeriods == 0 ? amountPerPeriod * 12 : amountPerPeriod * numPeriods; // 12-period default for perpetual\n        uint256 endTime = numPeriods == 0 ? 0 : block.timestamp + periodSeconds * numPeriods;\n        uint256 grace = gracePeriodSeconds == 0 ? DEFAULT_GRACE : gracePeriodSeconds;\n\n        musd.safeTransferFrom(msg.sender, address(vaultAdapter), totalDeposit);\n        uint256 shares = vaultAdapter.deposit(totalDeposit);\n\n        streamId = nextStreamId++;\n        streams[streamId] = Stream({\n            sender: msg.sender,\n            recipient: recipient,\n            amountPerPeriod: amountPerPeriod,\n            periodSeconds: periodSeconds,\n            startTime: block.timestamp,\n            endTime: endTime,\n            lastPulledAt: block.timestamp,\n            gracePeriodSeconds: grace,\n            smusdShares: shares,\n            missedPulls: 0,\n            active: true,\n            paused: false\n        });\n        emit StreamCreated(streamId, msg.sender, recipient, amountPerPeriod, periodSeconds);\n    }\n\n    function pull(uint256 streamId) external nonReentrant {\n        Stream storage s = streams[streamId];\n        if (!s.active) revert StreamNotActive();\n\n        // Handle paused or expired streams — increment missedPulls, check grace\n        if (s.paused || (s.endTime != 0 && block.timestamp > s.endTime)) {\n            if (!s.paused) { // only accrue missed pulls on expired, not paused\n                if (block.timestamp > s.lastPulledAt + s.gracePeriodSeconds) {\n                    _autoCancelStream(streamId, s);\n                    return;\n                }\n                s.missedPulls++;\n            }\n            return;\n        }\n\n        if (block.timestamp < s.lastPulledAt + s.periodSeconds) revert TooEarly();\n\n        uint256 fee = mezotier.hasDiscount(s.sender) ? DISCOUNT_BPS : FEE_BPS;\n        uint256 feeAmount = s.amountPerPeriod * fee / MAX_BPS;\n        uint256 netAmount = s.amountPerPeriod - feeAmount;\n\n        uint256 sharesToRedeem = vaultAdapter.previewWithdraw(s.amountPerPeriod);\n        require(sharesToRedeem <= s.smusdShares, 'Insufficient shares');\n        s.smusdShares -= sharesToRedeem;\n\n        vaultAdapter.redeemForAmount(s.amountPerPeriod, address(this));\n        accumulatedFees += feeAmount;\n        musd.safeTransfer(s.recipient, netAmount);\n\n        s.lastPulledAt = block.timestamp;\n        s.missedPulls = 0;\n        emit PullExecuted(streamId, netAmount, feeAmount, block.timestamp);\n    }\n\n    function cancelStream(uint256 streamId) external nonReentrant {\n        Stream storage s = streams[streamId];\n        if (msg.sender != s.sender) revert NotSender();\n        _cancelStream(streamId, s);\n    }\n\n    function pauseStream(uint256 streamId) external {\n        Stream storage s = streams[streamId];\n        if (msg.sender != s.sender) revert NotSender();\n        if (!s.active) revert StreamNotActive();\n        s.paused = true;\n        emit StreamPaused(streamId);\n    }\n\n    function resumeStream(uint256 streamId) external {\n        Stream storage s = streams[streamId];\n        if (msg.sender != s.sender) revert NotSender();\n        if (!s.active) revert StreamNotActive();\n        s.paused = false;\n        emit StreamResumed(streamId);\n    }\n\n    function collectFees() external onlyOwner nonReentrant {\n        uint256 amount = accumulatedFees;\n        accumulatedFees = 0;\n        musd.safeTransfer(owner(), amount);\n    }\n\n    function _autoCancelStream(uint256 streamId, Stream storage s) internal {\n        _cancelStream(streamId, s);\n    }\n\n    function _cancelStream(uint256 streamId, Stream storage s) internal {\n        uint256 returnedAmount = vaultAdapter.redeemAll(s.smusdShares, s.sender);\n        s.smusdShares = 0;\n        s.active = false;\n        emit StreamCancelled(streamId, returnedAmount);\n    }\n}\n```",
+        "testStrategy": "In test/StreamRouter.test.ts: (1) Deploy all mocks + contracts. (2) createStream: assert Stream struct populated, StreamCreated event emitted, MUSD transferred to vault. (3) pull: warp time forward by periodSeconds, assert PullExecuted emitted, recipient balance increased, fee accumulated. (4) TooEarly: attempt pull before period elapses — expect revert. (5) cancelStream: assert sender can cancel, non-sender cannot. (6) pauseStream/resumeStream: assert only sender can call, missed pulls not accrued while paused. (7) collectFees: assert only owner can collect, balance transferred. (8) Auto-cancel via grace period: warp beyond gracePeriodSeconds, call pull, assert stream cancelled and MUSD returned.",
+        "priority": "high",
+        "dependencies": [
+          "3",
+          "4"
+        ],
+        "status": "in-progress",
+        "subtasks": [],
+        "updatedAt": "2026-05-02T22:49:23.013Z"
+      },
+      {
+        "id": "6",
+        "title": "Implement BatchPayroll.sol — Multi-Recipient Disbursement and Stream Creation",
+        "description": "Write BatchPayroll.sol with disburseBatch() for one-shot multi-transfer and createStreamBatch() for creating N recurring streams in a single transaction, with skip-on-failure and gas-limit DoS protection.",
+        "details": "```solidity\n// SPDX-License-Identifier: MIT\npragma solidity ^0.8.28;\nimport '@openzeppelin/contracts/token/ERC20/IERC20.sol';\nimport '@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol';\nimport '@openzeppelin/contracts/utils/ReentrancyGuard.sol';\n\ninterface IStreamRouterBatch {\n    function createStream(address recipient, uint256 amountPerPeriod, uint256 periodSeconds, uint256 numPeriods, uint256 gracePeriodSeconds) external returns (uint256);\n}\n\ncontract BatchPayroll is ReentrancyGuard {\n    using SafeERC20 for IERC20;\n\n    IERC20 public immutable musd;\n    IStreamRouterBatch public immutable streamRouter;\n    uint256 public constant MAX_BATCH = 200;\n\n    struct StreamParams {\n        address recipient;\n        uint256 amountPerPeriod;\n        uint256 periodSeconds;\n        uint256 numPeriods;\n        uint256 gracePeriodSeconds;\n    }\n\n    event PaymentFailed(address indexed recipient, bytes reason);\n    event BatchDisbursed(uint256 successCount, uint256 failCount);\n    event BatchStreamsCreated(uint256 successCount, uint256 failCount);\n\n    constructor(address _musd, address _streamRouter) {\n        require(_musd != address(0) && _streamRouter != address(0), 'Zero address');\n        musd = IERC20(_musd);\n        streamRouter = IStreamRouterBatch(_streamRouter);\n    }\n\n    function disburseBatch(\n        address[] calldata recipients,\n        uint256[] calldata amounts\n    ) external nonReentrant {\n        require(recipients.length == amounts.length, 'Length mismatch');\n        require(recipients.length <= MAX_BATCH, 'Batch too large');\n\n        uint256 totalAmount;\n        for (uint256 i = 0; i < amounts.length; i++) totalAmount += amounts[i];\n        musd.safeTransferFrom(msg.sender, address(this), totalAmount);\n\n        uint256 successCount;\n        uint256 failCount;\n        for (uint256 i = 0; i < recipients.length; i++) {\n            try this._transferOne(recipients[i], amounts[i]) {\n                successCount++;\n            } catch (bytes memory reason) {\n                emit PaymentFailed(recipients[i], reason);\n                failCount++;\n            }\n        }\n        emit BatchDisbursed(successCount, failCount);\n    }\n\n    function _transferOne(address recipient, uint256 amount) external {\n        require(msg.sender == address(this), 'Internal only');\n        musd.safeTransfer(recipient, amount);\n    }\n\n    function createStreamBatch(\n        StreamParams[] calldata params\n    ) external nonReentrant {\n        require(params.length <= MAX_BATCH, 'Batch too large');\n\n        uint256 totalDeposit;\n        for (uint256 i = 0; i < params.length; i++) {\n            uint256 numP = params[i].numPeriods == 0 ? 12 : params[i].numPeriods;\n            totalDeposit += params[i].amountPerPeriod * numP;\n        }\n        musd.safeTransferFrom(msg.sender, address(this), totalDeposit);\n        musd.safeApprove(address(streamRouter), totalDeposit);\n\n        uint256 successCount;\n        uint256 failCount;\n        for (uint256 i = 0; i < params.length; i++) {\n            try streamRouter.createStream(\n                params[i].recipient,\n                params[i].amountPerPeriod,\n                params[i].periodSeconds,\n                params[i].numPeriods,\n                params[i].gracePeriodSeconds\n            ) returns (uint256) {\n                successCount++;\n            } catch (bytes memory reason) {\n                emit PaymentFailed(params[i].recipient, reason);\n                failCount++;\n            }\n        }\n        emit BatchStreamsCreated(successCount, failCount);\n    }\n}\n```",
+        "testStrategy": "In test/BatchPayroll.test.ts: (1) disburseBatch with 3 recipients — assert all receive correct MUSD amounts. (2) disburseBatch with one bad address (address(0)) — assert PaymentFailed emitted, others succeed. (3) createStreamBatch with 2 params — assert 2 streams created in StreamRouter. (4) Exceed MAX_BATCH (201 entries) — expect revert. (5) Array length mismatch in disburseBatch — expect revert. (6) Verify no full-batch revert when one transfer fails.",
+        "priority": "medium",
+        "dependencies": [
+          "5"
+        ],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-02T22:50:04.979Z"
+      },
+      {
+        "id": "7",
+        "title": "Write Comprehensive Hardhat Test Suite",
+        "description": "Create mock contracts for MUSD ERC-20, ERC-4626 vault, and veMEZO, then write full test coverage for all four contracts (MEZOTier, VaultAdapter, StreamRouter, BatchPayroll) targeting >90% branch coverage.",
+        "details": "1. Create test/mocks/MockERC20.sol — standard mintable ERC20.\n2. Create test/mocks/MockERC4626.sol — minimal ERC-4626 with 1:1 exchange rate, deposit/redeem/previewWithdraw.\n3. Create test/mocks/MockVeMEZO.sol — ERC20 with admin mint for balance simulation.\n4. Test file structure:\n   - test/MEZOTier.test.ts\n   - test/VaultAdapter.test.ts\n   - test/StreamRouter.test.ts\n   - test/BatchPayroll.test.ts\n5. Use Hardhat's `time.increase()` from `@nomicfoundation/hardhat-network-helpers` to simulate period elapsed.\n6. Key test scenarios for StreamRouter:\n   - Happy path: create → pull → pull → cancel\n   - Pull too early → TooEarly error\n   - veMEZO discount applied correctly (5 bps vs 10 bps)\n   - Grace period expiry → auto-cancel + MUSD returned\n   - Paused stream: pull increments nothing, no MUSD moves\n   - Reentrancy: mock malicious recipient that calls pull again\n   - collectFees: owner receives accumulated fees\n7. Run with `npx hardhat coverage` to get branch/line/statement percentages.",
+        "testStrategy": "Run `npx hardhat test` — all tests must pass with zero failures. Run `npx hardhat coverage` — target >90% line coverage across all contracts. Review coverage report for any missed branches in pull() and auto-cancel logic.",
+        "priority": "high",
+        "dependencies": [
+          "3",
+          "4",
+          "5",
+          "6"
+        ],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-02T22:54:54.895Z"
+      },
+      {
+        "id": "8",
+        "title": "Write Deployment Script (scripts/deploy.ts)",
+        "description": "Create a typed Hardhat deployment script that deploys MEZOTier → VaultAdapter → StreamRouter → BatchPayroll in the correct order, logs all deployed addresses, and writes them to a deployments JSON file.",
+        "details": "```typescript\n// scripts/deploy.ts\nimport { ethers } from 'hardhat';\nimport * as fs from 'fs';\nimport * as dotenv from 'dotenv';\ndotenv.config();\n\nasync function main() {\n  const [deployer] = await ethers.getSigners();\n  console.log('Deploying with:', deployer.address);\n\n  const MUSD = process.env.MUSD_ADDRESS!;\n  const VAULT = process.env.VAULT_ADDRESS!;\n  const VEMEZO = process.env.VEMEZO_ADDRESS!;\n\n  // 1. MEZOTier\n  const MEZOTier = await ethers.getContractFactory('MEZOTier');\n  const mezotier = await MEZOTier.deploy(VEMEZO, deployer.address);\n  await mezotier.waitForDeployment();\n  console.log('MEZOTier:', await mezotier.getAddress());\n\n  // 2. VaultAdapter\n  const VaultAdapter = await ethers.getContractFactory('VaultAdapter');\n  const vaultAdapter = await VaultAdapter.deploy(MUSD, VAULT, deployer.address);\n  await vaultAdapter.waitForDeployment();\n  console.log('VaultAdapter:', await vaultAdapter.getAddress());\n\n  // 3. StreamRouter\n  const StreamRouter = await ethers.getContractFactory('StreamRouter');\n  const streamRouter = await StreamRouter.deploy(MUSD, await vaultAdapter.getAddress(), await mezotier.getAddress(), deployer.address);\n  await streamRouter.waitForDeployment();\n  console.log('StreamRouter:', await streamRouter.getAddress());\n\n  // Link VaultAdapter to StreamRouter\n  await vaultAdapter.setStreamRouter(await streamRouter.getAddress());\n\n  // 4. BatchPayroll\n  const BatchPayroll = await ethers.getContractFactory('BatchPayroll');\n  const batchPayroll = await BatchPayroll.deploy(MUSD, await streamRouter.getAddress());\n  await batchPayroll.waitForDeployment();\n  console.log('BatchPayroll:', await batchPayroll.getAddress());\n\n  // Write addresses\n  const addresses = {\n    network: 'mezotestnet',\n    chainId: 31611,\n    deployer: deployer.address,\n    MEZOTier: await mezotier.getAddress(),\n    VaultAdapter: await vaultAdapter.getAddress(),\n    StreamRouter: await streamRouter.getAddress(),\n    BatchPayroll: await batchPayroll.getAddress(),\n    deployedAt: new Date().toISOString()\n  };\n  fs.writeFileSync('deployments/mezotestnet.json', JSON.stringify(addresses, null, 2));\n  console.log('Saved to deployments/mezotestnet.json');\n}\n\nmain().catch(e => { console.error(e); process.exit(1); });\n```\nCreate deployments/ directory and add deployments/*.json to .gitignore (keep .example).",
+        "testStrategy": "Run against Hardhat local network first: `npx hardhat run scripts/deploy.ts --network hardhat`. Verify deployments/hardhat.json created with all 4 addresses. Then run against Mezo Testnet: `npx hardhat run scripts/deploy.ts --network mezotestnet`. Confirm each tx on https://explorer.test.mezo.org/. Verify setStreamRouter was called and VaultAdapter.streamRouter() returns StreamRouter address.",
+        "priority": "high",
+        "dependencies": [
+          "5",
+          "6"
+        ],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-02T22:56:07.591Z"
+      },
+      {
+        "id": "9",
+        "title": "Initialize React Frontend with Vite and Mezo Passport",
+        "description": "Scaffold the /frontend React app using Vite, install all frontend dependencies, configure Mezo Passport (wagmi config with Bitcoin wallet connectors), and set up the provider hierarchy in main.tsx.",
+        "details": "1. From /frontend: `npm create vite@latest . -- --template react-ts`\n2. Install dependencies:\n```bash\nnpm install @mezo-org/passport @rainbow-me/rainbowkit wagmi viem@2.x @tanstack/react-query\nnpm install @rainbow-me/rainbowkit@latest\n```\n3. Create frontend/src/passport.config.ts:\n```typescript\nimport { getConfig } from '@mezo-org/passport';\nimport { unisatWallet, xverseWallet, okxWallet } from '@mezo-org/passport';\nconst bitcoinWallets = [{ groupName: 'Bitcoin Wallets', wallets: [xverseWallet, unisatWallet, okxWallet] }];\nexport const wagmiConfig = getConfig({ appName: 'MUSD Streams', bitcoinWallets });\n```\n4. Update frontend/src/main.tsx with provider hierarchy (WagmiProvider > QueryClientProvider > RainbowKitProvider).\n5. Create frontend/src/constants/addresses.ts:\n```typescript\nexport const MUSD_ADDRESS = import.meta.env.VITE_MUSD_ADDRESS as `0x${string}`;\nexport const STREAM_ROUTER_ADDRESS = import.meta.env.VITE_STREAM_ROUTER_ADDRESS as `0x${string}`;\nexport const VAULT_ADDRESS = import.meta.env.VITE_VAULT_ADDRESS as `0x${string}`;\nexport const CHAIN_ID = Number(import.meta.env.VITE_CHAIN_ID);\n```\n6. Create frontend/.env from root .env.example VITE_* vars.\n7. Add RainbowKit default styles import in main.tsx: `import '@rainbow-me/rainbowkit/styles.css'`.",
+        "testStrategy": "Run `npm run dev` in /frontend. Verify app loads in browser at localhost:5173. Click Connect Wallet — RainbowKit modal should appear with Bitcoin wallet options (Xverse, Unisat, OKX). Check browser console for no config errors. Verify wagmiConfig is using Mezo Testnet (chainId 31611) and not any default mainnet config.",
+        "priority": "high",
+        "dependencies": [
+          "1"
+        ],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-02T20:09:35.705Z"
+      },
+      {
+        "id": "10",
+        "title": "Build Frontend ConnectButton and Core Layout",
+        "description": "Create the ConnectButton component using RainbowKit's ConnectButton, build the main app layout with navigation between Sender and Receiver views, and apply basic styling.",
+        "details": "1. Create frontend/src/components/ConnectButton.tsx:\n```tsx\nimport { ConnectButton } from '@rainbow-me/rainbowkit';\nexport function WalletConnect() {\n  return <ConnectButton chainStatus=\"icon\" showBalance={false} />;\n}\n```\n2. Create frontend/src/App.tsx with tab/route navigation:\n```tsx\nimport { useState } from 'react';\nimport { WalletConnect } from './components/ConnectButton';\nimport { SenderPage } from './pages/sender';\nimport { ReceiverPage } from './pages/receiver';\n\nexport function App() {\n  const [view, setView] = useState<'sender' | 'receiver'>('sender');\n  return (\n    <div>\n      <header style={{ display: 'flex', justifyContent: 'space-between', padding: '16px' }}>\n        <h1>MUSD Streams</h1>\n        <div>\n          <button onClick={() => setView('sender')}>Send Streams</button>\n          <button onClick={() => setView('receiver')}>Receive</button>\n          <WalletConnect />\n        </div>\n      </header>\n      <main>{view === 'sender' ? <SenderPage /> : <ReceiverPage />}</main>\n    </div>\n  );\n}\n```\n3. Note in UX copy that gas is paid in BTC (not ETH) per Mezo chain architecture.\n4. Create placeholder pages: frontend/src/pages/sender.tsx and frontend/src/pages/receiver.tsx with basic headings.",
+        "testStrategy": "Browser smoke test: (1) App renders without errors. (2) Header shows MUSD Streams title. (3) Navigation toggles between Sender and Receiver views. (4) ConnectButton renders RainbowKit connect button. (5) No TypeScript compilation errors (`npm run build` passes).",
+        "priority": "medium",
+        "dependencies": [
+          "9"
+        ],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-02T22:48:05.231Z"
+      },
+      {
+        "id": "11",
+        "title": "Build wagmi Hooks for StreamRouter Contract Interactions",
+        "description": "Create typed wagmi v2 hooks for reading stream data (useStreams), writing createStream (useCreateStream), and executing pull payments (usePull), using viem ABI definitions.",
+        "details": "1. Create frontend/src/abis/StreamRouter.abi.ts with the ABI array (generated from artifacts/ after compile or typed manually from contract).\n2. Create frontend/src/hooks/useStreams.ts:\n```typescript\nimport { useReadContract, useReadContracts } from 'wagmi';\nimport { STREAM_ROUTER_ABI } from '../abis/StreamRouter.abi';\nimport { STREAM_ROUTER_ADDRESS } from '../constants/addresses';\n\nexport function useStream(streamId: bigint) {\n  return useReadContract({\n    address: STREAM_ROUTER_ADDRESS,\n    abi: STREAM_ROUTER_ABI,\n    functionName: 'streams',\n    args: [streamId],\n  });\n}\n\nexport function useNextStreamId() {\n  return useReadContract({\n    address: STREAM_ROUTER_ADDRESS,\n    abi: STREAM_ROUTER_ABI,\n    functionName: 'nextStreamId',\n  });\n}\n```\n3. Create frontend/src/hooks/useCreateStream.ts:\n```typescript\nimport { useWriteContract, useWaitForTransactionReceipt } from 'wagmi';\nimport { STREAM_ROUTER_ABI } from '../abis/StreamRouter.abi';\nimport { STREAM_ROUTER_ADDRESS } from '../constants/addresses';\n\nexport function useCreateStream() {\n  const { writeContract, data: hash, isPending, error } = useWriteContract();\n  const { isLoading: isConfirming, isSuccess } = useWaitForTransactionReceipt({ hash });\n  \n  const createStream = (recipient: `0x${string}`, amountPerPeriod: bigint, periodSeconds: bigint, numPeriods: bigint, gracePeriodSeconds: bigint) => {\n    writeContract({ address: STREAM_ROUTER_ADDRESS, abi: STREAM_ROUTER_ABI, functionName: 'createStream', args: [recipient, amountPerPeriod, periodSeconds, numPeriods, gracePeriodSeconds] });\n  };\n  return { createStream, isPending, isConfirming, isSuccess, error };\n}\n```\n4. Create frontend/src/hooks/usePull.ts similarly for pull(streamId).\n5. Create frontend/src/hooks/useApproveMusd.ts for the MUSD approve flow with allowance check.",
+        "testStrategy": "Unit test hooks using wagmi's test utilities or React Testing Library with mock wagmi provider. Verify: (1) useStream returns properly typed Stream struct. (2) useCreateStream triggers writeContract with correct args. (3) usePull triggers writeContract with streamId. (4) TypeScript compilation passes for all hook files.",
+        "priority": "high",
+        "dependencies": [
+          "9"
+        ],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-02T22:48:38.329Z"
+      },
+      {
+        "id": "12",
+        "title": "Build CreateStreamForm Component",
+        "description": "Create the CreateStreamForm.tsx component with recipient address, amount per period, period duration, and number of periods inputs, MUSD allowance check, approve step, and stream creation transaction flow.",
+        "details": "```tsx\n// frontend/src/components/CreateStreamForm.tsx\nimport { useState } from 'react';\nimport { parseUnits, formatUnits } from 'viem';\nimport { useAccount, useReadContract } from 'wagmi';\nimport { useCreateStream } from '../hooks/useCreateStream';\nimport { useApproveMusd } from '../hooks/useApproveMusd';\nimport { MUSD_ADDRESS, STREAM_ROUTER_ADDRESS } from '../constants/addresses';\nimport { ERC20_ABI } from '../abis/ERC20.abi';\n\nexport function CreateStreamForm() {\n  const { address } = useAccount();\n  const [recipient, setRecipient] = useState('');\n  const [amountPerPeriod, setAmountPerPeriod] = useState('');\n  const [periodDays, setPeriodDays] = useState('30');\n  const [numPeriods, setNumPeriods] = useState('12');\n\n  const totalDeposit = parseUnits(amountPerPeriod || '0', 18) * BigInt(numPeriods || '12');\n\n  const { data: allowance } = useReadContract({\n    address: MUSD_ADDRESS,\n    abi: ERC20_ABI,\n    functionName: 'allowance',\n    args: [address!, STREAM_ROUTER_ADDRESS],\n    query: { enabled: !!address }\n  });\n\n  const needsApproval = (allowance ?? 0n) < totalDeposit;\n  const { approve, isPending: isApproving } = useApproveMusd();\n  const { createStream, isPending: isCreating, isSuccess } = useCreateStream();\n\n  const handleSubmit = async (e: React.FormEvent) => {\n    e.preventDefault();\n    if (needsApproval) {\n      approve(STREAM_ROUTER_ADDRESS, BigInt('0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'));\n    } else {\n      createStream(\n        recipient as `0x${string}`,\n        parseUnits(amountPerPeriod, 18),\n        BigInt(Number(periodDays) * 86400),\n        BigInt(numPeriods),\n        0n\n      );\n    }\n  };\n\n  return (\n    <form onSubmit={handleSubmit}>\n      <input placeholder=\"Recipient address\" value={recipient} onChange={e => setRecipient(e.target.value)} required />\n      <input type=\"number\" placeholder=\"MUSD per period\" value={amountPerPeriod} onChange={e => setAmountPerPeriod(e.target.value)} required />\n      <input type=\"number\" placeholder=\"Period (days)\" value={periodDays} onChange={e => setPeriodDays(e.target.value)} required />\n      <input type=\"number\" placeholder=\"Number of periods (0=perpetual)\" value={numPeriods} onChange={e => setNumPeriods(e.target.value)} />\n      <p>Total deposit: {formatUnits(totalDeposit, 18)} MUSD</p>\n      <p>Gas paid in BTC on Mezo</p>\n      <button type=\"submit\" disabled={isApproving || isCreating}>\n        {needsApproval ? (isApproving ? 'Approving...' : 'Approve MUSD') : (isCreating ? 'Creating...' : 'Create Stream')}\n      </button>\n      {isSuccess && <p>Stream created successfully!</p>}\n    </form>\n  );\n}\n```",
+        "testStrategy": "Manual browser test: (1) Connect wallet. (2) Enter valid recipient, amount, period. (3) If no allowance, Approve button appears → click triggers approve tx. (4) After approval, Create Stream button → triggers createStream tx. (5) Success message appears after confirmation. (6) Check Mezo Testnet Explorer for both txns. (7) Verify form validation rejects empty/zero values.",
+        "priority": "medium",
+        "dependencies": [
+          "10",
+          "11"
+        ],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-02T22:57:21.275Z"
+      },
+      {
+        "id": "13",
+        "title": "Build StreamCard Component and Receiver/Sender Pages",
+        "description": "Create StreamCard.tsx displaying stream status, amounts, and pull button; build sender.tsx listing all streams created by connected wallet, and receiver.tsx listing incoming streams with pull functionality.",
+        "details": "1. Create frontend/src/components/StreamCard.tsx:\n```tsx\nimport { formatUnits } from 'viem';\nimport { usePull } from '../hooks/usePull';\n\ninterface StreamCardProps {\n  streamId: bigint;\n  stream: { sender: string; recipient: string; amountPerPeriod: bigint; periodSeconds: bigint; active: boolean; paused: boolean; lastPulledAt: bigint; smusdShares: bigint; };\n  showPullButton?: boolean;\n}\n\nexport function StreamCard({ streamId, stream, showPullButton }: StreamCardProps) {\n  const { pull, isPending } = usePull();\n  const nextPullAt = new Date((Number(stream.lastPulledAt) + Number(stream.periodSeconds)) * 1000);\n  const canPull = Date.now() / 1000 > Number(stream.lastPulledAt) + Number(stream.periodSeconds);\n\n  return (\n    <div style={{ border: '1px solid #ccc', padding: 16, borderRadius: 8, margin: 8 }}>\n      <h3>Stream #{streamId.toString()}</h3>\n      <p>Status: {stream.active ? (stream.paused ? 'Paused' : 'Active') : 'Cancelled'}</p>\n      <p>Amount: {formatUnits(stream.amountPerPeriod, 18)} MUSD / period</p>\n      <p>Period: {Number(stream.periodSeconds) / 86400} days</p>\n      <p>From: {stream.sender.slice(0,6)}...{stream.sender.slice(-4)}</p>\n      <p>To: {stream.recipient.slice(0,6)}...{stream.recipient.slice(-4)}</p>\n      <p>Next pull: {nextPullAt.toLocaleDateString()}</p>\n      {showPullButton && stream.active && !stream.paused && (\n        <button onClick={() => pull(streamId)} disabled={isPending || !canPull}>\n          {isPending ? 'Pulling...' : canPull ? 'Pull Payment' : 'Not yet due'}\n        </button>\n      )}\n    </div>\n  );\n}\n```\n2. Create frontend/src/pages/sender.tsx — reads nextStreamId, loads streams 1..N where sender matches connected wallet, renders CreateStreamForm + StreamCard list.\n3. Create frontend/src/pages/receiver.tsx — loads streams where recipient matches connected wallet, renders StreamCard with pull button.\n4. Use useWatchContractEvent to listen for StreamCreated and PullExecuted events for real-time updates.",
+        "testStrategy": "Browser test: (1) Sender page: connect sender wallet, create a stream, verify it appears in the list. (2) Receiver page: connect recipient wallet, verify stream appears. (3) Pull button disabled before period elapses. (4) After simulating time (use testnet or local fork with time warp), pull button enabled. (5) Pull tx executes, PullExecuted event shows in explorer.",
+        "priority": "medium",
+        "dependencies": [
+          "11",
+          "12"
+        ],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-02T22:58:50.570Z"
+      },
+      {
+        "id": "14",
+        "title": "Deploy Contracts to Mezo Testnet and Verify",
+        "description": "Execute the deployment script against Mezo Testnet, verify each contract on the explorer, update all environment variables with deployed addresses, and run a full end-to-end smoke test on testnet.",
+        "details": "Pre-deployment checklist:\n1. Confirm .env has PRIVATE_KEY, MUSD_ADDRESS=0x118917a40FAF1CD7a13dB0Ef56C86De7973Ac503, VAULT_ADDRESS (resolved in task 2), VEMEZO_ADDRESS (resolved in task 2).\n2. Fund deployer with BTC for gas from https://faucet.test.mezo.org/\n3. Run: `npx hardhat run scripts/deploy.ts --network mezotestnet`\n4. Record all 4 addresses from console output / deployments/mezotestnet.json.\n5. Update .env: STREAM_ROUTER_ADDRESS, VITE_STREAM_ROUTER_ADDRESS, VITE_VAULT_ADDRESS.\n6. Verify contracts on explorer https://explorer.test.mezo.org/ — confirm bytecode deployed.\n7. Post-deploy smoke test via Hardhat task or script:\n   - Mint/acquire testnet MUSD (from faucet or swap)\n   - Approve StreamRouter to spend MUSD\n   - Call createStream() with 1 MUSD/period, 1 minute period\n   - Wait 60 seconds\n   - Call pull(streamId) and verify recipient balance increased\n   - Verify PullExecuted event on explorer\n8. Optionally submit contract ABIs to Goldsky for indexing (task 18).",
+        "testStrategy": "On-chain verification: (1) Each contract address returns bytecode from `eth_getCode`. (2) VaultAdapter.streamRouter() returns StreamRouter address. (3) StreamRouter creates stream with ID 1. (4) Pull executes and MUSD arrives at recipient minus 10 bps fee. (5) All 5 required events appear in explorer. (6) collectFees transfers accumulated fees to owner.",
+        "priority": "high",
+        "dependencies": [
+          "7",
+          "8"
+        ],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-03T00:22:14.903Z"
+      },
+      {
+        "id": "15",
+        "title": "Set Up Goldsky Subgraph for Event Indexing",
+        "description": "Create the Goldsky subgraph configuration (schema.graphql, subgraph.yaml, mappings.ts) for the EVM pipeline, deploy to Goldsky, and verify all 5 events are indexed from StreamRouter.",
+        "details": "1. Install Goldsky CLI: `npm install -g @goldsky/cli` and authenticate with GOLDSKY_API_KEY.\n2. Create /subgraph/schema.graphql per PRD schema (Stream, PullEvent, CancelEvent entities).\n3. Create /subgraph/subgraph.yaml:\n```yaml\nspecVersion: 0.0.5\nschema:\n  file: ./schema.graphql\ndataSources:\n  - kind: ethereum/contract\n    name: StreamRouter\n    network: mezo-testnet\n    source:\n      address: \"<STREAM_ROUTER_ADDRESS>\"\n      abi: StreamRouter\n      startBlock: <deploy_block_number>\n    mapping:\n      kind: ethereum/events\n      apiVersion: 0.0.7\n      language: wasm/assemblyscript\n      entities: [Stream, PullEvent, CancelEvent]\n      abis:\n        - name: StreamRouter\n          file: ../artifacts/contracts/StreamRouter.sol/StreamRouter.json\n      eventHandlers:\n        - event: StreamCreated(indexed uint256,indexed address,indexed address,uint256,uint256)\n          handler: handleStreamCreated\n        - event: PullExecuted(indexed uint256,uint256,uint256,uint256)\n          handler: handlePullExecuted\n        - event: StreamCancelled(indexed uint256,uint256)\n          handler: handleStreamCancelled\n        - event: StreamPaused(indexed uint256)\n          handler: handleStreamPaused\n        - event: StreamResumed(indexed uint256)\n          handler: handleStreamResumed\n      file: ./src/mappings.ts\n```\n4. Write /subgraph/src/mappings.ts implementing each handler to create/update entities.\n5. Deploy: `goldsky subgraph deploy musd-streams/v1 --path ./subgraph`\n6. Update frontend hooks to optionally use the Goldsky GraphQL endpoint for listing streams (avoids RPC enumeration).",
+        "testStrategy": "After deploy, query Goldsky GraphQL endpoint: `{ streams(first: 10) { id sender recipient amountPerPeriod active } }`. Verify records for the smoke test streams created in task 14. Query PullEvent entities — confirm amount and fee fields populated. Check CancelEvent after manually cancelling a stream.",
+        "priority": "medium",
+        "dependencies": [
+          "14"
+        ],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-03T00:26:52.147Z"
+      },
+      {
+        "id": "16",
+        "title": "Configure Tenderly Web3 Actions for Automated Pull Keepers",
+        "description": "Set up Tenderly Web3 Actions (or equivalent Boar Network automation) to monitor active streams and automatically trigger pull() at each stream's periodSeconds interval.",
+        "details": "1. Create /keepers/tenderly/ directory.\n2. Install Tenderly CLI: `npm install -g @tenderly/cli`\n3. Authenticate: `tenderly login`\n4. Create tenderly.yaml pointing to the project.\n5. Write /keepers/tenderly/actions/pullKeeper.ts:\n```typescript\nimport { ActionFn, Context, Event, BlockEvent } from '@tenderly/actions';\nimport { ethers } from 'ethers';\n\nexport const pullKeeper: ActionFn = async (context: Context, event: Event) => {\n  const blockEvent = event as BlockEvent;\n  const provider = new ethers.JsonRpcProvider('https://rpc.test.mezo.org');\n  const signer = new ethers.Wallet(await context.secrets.get('PRIVATE_KEY'), provider);\n  \n  const streamRouter = new ethers.Contract(\n    await context.secrets.get('STREAM_ROUTER_ADDRESS'),\n    STREAM_ROUTER_ABI,\n    signer\n  );\n  \n  // Query Goldsky for streams due for pull\n  const dueStreams = await fetchDueStreams(); // Query GraphQL for active, non-paused streams where block.timestamp >= lastPulledAt + periodSeconds\n  \n  for (const streamId of dueStreams) {\n    try {\n      const tx = await streamRouter.pull(streamId);\n      await tx.wait();\n      console.log(`Pulled stream ${streamId}: ${tx.hash}`);\n    } catch (e) {\n      console.error(`Failed to pull stream ${streamId}:`, e);\n    }\n  }\n};\n```\n6. Configure trigger: periodic block-based trigger (every N blocks ≈ period minimum).\n7. Add PRIVATE_KEY and STREAM_ROUTER_ADDRESS to Tenderly secrets (never hardcode).\n8. Alternatively, document Boar Network keeper setup as fallback option.",
+        "testStrategy": "Deploy Web3 Action to Tenderly. Create a test stream with 2-minute period on testnet. Observe Tenderly dashboard — action should fire after 2 minutes and submit pull() tx. Verify on explorer that PullExecuted event appears without manual intervention. Test error handling by pausing a stream and verifying keeper does not break.",
+        "priority": "medium",
+        "dependencies": [
+          "14",
+          "15"
+        ],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-03T00:27:14.646Z"
+      },
+      {
+        "id": "17",
+        "title": "Implement Security Hardening Audit Pass",
+        "description": "Conduct a systematic security review of all contracts against the PRD security checklist: reentrancy guards, SafeERC20 usage, input validation, fee arithmetic, share accounting, and batch DoS protection.",
+        "details": "Security checklist to verify and fix:\n1. ReentrancyGuard: confirm `nonReentrant` on pull(), cancelStream(), createStream(), collectFees(), disburseBatch(), createStreamBatch().\n2. SafeERC20: grep all contracts for naked `.transfer(` or `.transferFrom(` — replace every instance with `safeTransfer`/`safeTransferFrom`.\n3. Input validation in createStream(): `recipient != address(0)`, `amountPerPeriod > 0`, `periodSeconds >= 60`.\n4. smusdShares accounting: verify that `s.smusdShares -= sharesToRedeem` on each pull never goes below what's redeemed. Add `require(sharesToRedeem <= s.smusdShares, 'Insufficient shares')` guard.\n5. Fee arithmetic: verify `amountPerPeriod * FEE_BPS / MAX_BPS` uses integer math only — no division-before-multiplication rounding issues. Consider: `(amountPerPeriod * FEE_BPS) / MAX_BPS`.\n6. BatchPayroll.MAX_BATCH = 200 cap: verify enforced in both disburseBatch and createStreamBatch.\n7. Pull permissionless access: confirm no `msg.sender == recipient` restriction — intentional.\n8. VaultAdapter onlyRouter: prevent arbitrary callers from draining vault via redeemAll/redeemForAmount.\n9. safeApprove race condition: replace `safeApprove` with `forceApprove` (OZ 5.x) or approve(0) then approve(amount) pattern to avoid ERC-20 front-run.\n10. Add natspec comments documenting each security property.",
+        "testStrategy": "Re-run full test suite after changes — all tests must pass. Run `npx hardhat compile` with no warnings. Add specific reentrancy attack test using a malicious ERC20 that calls back into StreamRouter on transfer. Run Slither static analysis if available: `slither . --filter-paths node_modules`. Review all findings and document mitigations.",
+        "priority": "high",
+        "dependencies": [
+          "5",
+          "6"
+        ],
+        "status": "in-progress",
+        "subtasks": [],
+        "updatedAt": "2026-05-02T22:58:24.627Z"
+      },
+      {
+        "id": "18",
+        "title": "Build Sender Dashboard Page with Stream Management",
+        "description": "Flesh out the Sender page with full stream management: list all sender streams (from contract or Goldsky), pause/resume controls, cancel button, and a link to BatchPayroll for bulk operations.",
+        "details": "1. Create frontend/src/hooks/useSenderStreams.ts — fetch streams from Goldsky GraphQL where sender == connected address, or fallback to iterating nextStreamId from contract:\n```typescript\nexport function useSenderStreams(sender: string) {\n  // Query Goldsky: { streams(where: { sender: sender, active: true }) { id ... } }\n  // Fallback: useReadContracts for streams[1..nextStreamId] filtered by sender\n}\n```\n2. Add pause/resume/cancel wagmi hooks in frontend/src/hooks/useStreamActions.ts.\n3. Update sender.tsx:\n   - Show CreateStreamForm at top\n   - List active streams with StreamCard (no pull button for sender)\n   - Each card shows: Pause button (if active+not paused), Resume button (if paused), Cancel button\n   - Add \"Batch Payroll\" section — simple form for disburseBatch (recipient list + amounts)\n4. Show accumulated fees if connected wallet == contract owner.\n5. Add UX note: 'Gas fees paid in BTC on Mezo network'.\n6. Use wagmi's useWatchContractEvent for StreamPaused/StreamResumed/StreamCancelled to auto-refresh list.",
+        "testStrategy": "E2E test: (1) Create 2 streams. (2) Verify both appear on sender page. (3) Pause stream 1 — StreamCard shows Paused status, Resume button appears. (4) Resume stream 1 — status reverts to Active. (5) Cancel stream 2 — card disappears from active list. (6) Disbursement form: enter 2 recipients + amounts, submit, verify both receive MUSD.",
+        "priority": "medium",
+        "dependencies": [
+          "13",
+          "15"
+        ],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-02T23:04:39.881Z"
+      },
+      {
+        "id": "19",
+        "title": "Build Receiver Dashboard Page with Pull History",
+        "description": "Flesh out the Receiver page with incoming stream cards (pull button), pull history from Goldsky (total received, last pull date), and real-time balance updates.",
+        "details": "1. Create frontend/src/hooks/useReceiverStreams.ts — query Goldsky for streams where recipient == address.\n2. Create frontend/src/hooks/usePullHistory.ts — query Goldsky PullEvent entities filtered by stream.recipient == address:\n```typescript\nconst PULL_HISTORY_QUERY = `\n  query PullHistory($recipient: Bytes!) {\n    pullEvents(where: { stream_: { recipient: $recipient } }, orderBy: timestamp, orderDirection: desc, first: 50) {\n      id stream { id } amount fee timestamp\n    }\n  }\n`;\n```\n3. Update receiver.tsx:\n   - Display connected wallet's MUSD balance using useBalance hook.\n   - List incoming streams with StreamCard (pull button shown, disabled if not due).\n   - Pull history table: Stream ID | Amount | Fee | Date.\n   - Show total received (sum of pull amounts from history).\n4. Add real-time: useWatchContractEvent for PullExecuted to flash notification when payment received.\n5. Handle edge case: recipient has no streams — show onboarding message.",
+        "testStrategy": "E2E test: (1) Switch to recipient wallet. (2) Receiver page loads incoming streams. (3) Pull button disabled before period. (4) Warp time on local fork or wait on testnet. (5) Pull executes — MUSD balance increases. (6) Pull history entry appears. (7) Total received updates correctly. (8) Event watcher triggers UI refresh on PullExecuted.",
+        "priority": "medium",
+        "dependencies": [
+          "13",
+          "15"
+        ],
+        "status": "done",
+        "subtasks": [],
+        "updatedAt": "2026-05-02T23:05:15.096Z"
+      },
+      {
+        "id": "20",
+        "title": "Integration Testing, Final Docs, and Testnet Demo Preparation",
+        "description": "Run full end-to-end integration tests on Mezo Testnet, write .env.example and integration readme, verify the complete user journey (Bitcoin wallet sign-in → create stream → automatic pull → receive MUSD), and prepare demo materials.",
+        "details": "1. Full E2E test script (test/integration/e2e.test.ts) against testnet fork:\n   - Connect Xverse/Unisat wallet via Mezo Passport\n   - Approve MUSD → createStream() → verify StreamCreated event\n   - Wait periodSeconds → pull() → verify PullExecuted + recipient balance\n   - Pause → verify pull does not increment missedPulls\n   - Resume → pull works again\n   - Cancel → verify MUSD returned to sender\n   - BatchPayroll: disburse to 3 recipients in 1 tx\n   - Goldsky query: verify all events indexed\n   - Tenderly keeper: verify auto-pull fires\n2. Commit .env.example with all required variables and descriptions (no values).\n3. Ensure .env is in .gitignore.\n4. Audit repo: no private keys, no .env files, no sensitive data in git history.\n5. Prepare testnet demo:\n   - Fund 2 test wallets (sender + recipient)\n   - Pre-create 2 streams (1 near pull time, 1 paused)\n   - Have Tenderly action running\n6. Write short demo script documenting the 5-minute hackathon flow.\n7. Update deployments/mezotestnet.json with final addresses and block numbers for judging.\n8. Verify all items on PRD Integration Checklist are checked off.",
+        "testStrategy": "Manual checklist walkthrough: (1) Fresh browser + Xverse wallet → connect via Passport → chain shows Mezo Testnet. (2) Create stream form → approve MUSD (1 tx) → create stream (1 tx) → stream appears in sender dashboard. (3) Recipient sees stream on receiver page. (4) Tenderly keeper fires pull automatically. (5) Recipient MUSD balance increases. (6) Goldsky GraphQL returns stream data. (7) All 5 PRD events visible on Mezo Testnet Explorer. (8) Gas correctly shown as BTC in MetaMask/wallet.",
+        "priority": "medium",
+        "dependencies": [
+          "14",
+          "15",
+          "16",
+          "18",
+          "19"
+        ],
+        "status": "in-progress",
+        "subtasks": [],
+        "updatedAt": "2026-05-03T00:27:33.996Z"
+      }
+    ],
+    "metadata": {
+      "version": "1.0.0",
+      "lastModified": "2026-05-03T00:27:33.999Z",
+      "taskCount": 20,
+      "completedCount": 17,
+      "tags": [
+        "master"
+      ]
+    }
+  }
+}

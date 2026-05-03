@@ -1,0 +1,35 @@
+type Stream @entity {
+  id: ID!
+  streamId: BigInt!
+  sender: Bytes!
+  recipient: Bytes!
+  amountPerPeriod: BigInt!
+  periodSeconds: BigInt!
+  startTime: BigInt!
+  endTime: BigInt!
+  gracePeriodSeconds: BigInt!
+  active: Boolean!
+  paused: Boolean!
+  createdAt: BigInt!
+  lastPulledAt: BigInt!
+  totalPulled: BigInt!
+  pullEvents: [PullEvent!]! @derivedFrom(field: "stream")
+  cancelEvent: CancelEvent @derivedFrom(field: "stream")
+}
+
+type PullEvent @entity {
+  id: ID!
+  stream: Stream!
+  amount: BigInt!
+  fee: BigInt!
+  timestamp: BigInt!
+  txHash: Bytes!
+}
+
+type CancelEvent @entity {
+  id: ID!
+  stream: Stream!
+  returnedAmount: BigInt!
+  timestamp: BigInt!
+  txHash: Bytes!
+}

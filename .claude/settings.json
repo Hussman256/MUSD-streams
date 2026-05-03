@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npx task-master *)"
+    ],
+    "additionalDirectories": [
+      "c:\\Users\\PC\\Desktop\\MUSD STREAMS\\contracts"
+    ]
+  }
+}
