@@ -1,0 +1,17 @@
+account_id: ""          # your Tenderly username / org slug (find at dashboard.tenderly.co → Settings)
+project_slug: ""        # your Tenderly project slug (visible in the project URL)
+
+actions:
+  # Key must match account_id/project_slug — replace placeholders below
+  "ACCOUNT_ID/PROJECT_SLUG":
+    runtime: v2
+    sources: tenderly
+    specs:
+      musd-streams-keeper:
+        description: Auto-pull keeper — calls pull() on all due MUSD Streams every hour
+        function: keeper:actionFn
+        trigger:
+          type: periodic
+          periodic:
+            interval: 1h
+        execution_type: sequential

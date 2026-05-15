@@ -1,0 +1,12 @@
+{
+  "buildCommand": "cd frontend && npm install && npm run build",
+  "outputDirectory": "frontend/dist",
+  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }],
+  "env": {
+    "VITE_MUSD_ADDRESS": "0x118917a40FAF1CD7a13dB0Ef56C86De7973Ac503",
+    "VITE_STREAM_ROUTER_ADDRESS": "0x5b9aDbEF4DCe2b7301A0798De94eE81313e8195e",
+    "VITE_BATCH_PAYROLL_ADDRESS": "0x970eAD4eFbfa365C715723b8f227467205fbD7eB",
+    "VITE_VAULT_ADDRESS": "0xCB3f1f064AEA0520c6b70cCDD9E4621573C154B4",
+    "VITE_CHAIN_ID": "31611"
+  }
+}

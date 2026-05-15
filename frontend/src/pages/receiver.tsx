@@ -1,6 +1,7 @@
 import { useAccount } from "wagmi";
 import { formatUnits } from "viem";
 import { useNextStreamId, useStreams } from "../hooks/useStreams";
+import { usePullAll } from "../hooks/usePull";
 import StreamCard from "../components/StreamCard";
 
 export default function ReceiverPage() {
@@ -15,66 +16,177 @@ export default function ReceiverPage() {
     ?.map((r, i) => ({ id: BigInt(i), stream: r.result as any }))
     .filter(({ stream }) => stream?.recipient?.toLowerCase() === address?.toLowerCase() && stream?.active);
 
-  const pendingTotal = myStreams?.reduce((acc, { stream }) => {
-    const now = BigInt(Math.floor(Date.now() / 1000));
-    if (now >= stream.lastPulledAt + stream.periodSeconds) {
-      return acc + stream.amountPerPeriod;
-    }
-    return acc;
-  }, 0n) ?? 0n;
+  const now = BigInt(Math.floor(Date.now() / 1000));
+
+  const claimableStreams = myStreams?.filter(({ stream }) =>
+    !stream.paused && now >= stream.lastPulledAt + stream.periodSeconds
+  ) ?? [];
+
+  const pendingTotal = claimableStreams.reduce((acc, { stream }) => acc + stream.amountPerPeriod, 0n);
+
+  const { pullAll, isPulling, pulled, total } = usePullAll();
 
   if (!isConnected) {
     return (
-      <div style={styles.page}>
-        <h2 style={styles.heading}>Receiver Dashboard</h2>
-        <p style={{ color: "#6b7280" }}>Connect your wallet to view incoming streams.</p>
+      <div style={s.page}>
+        <div style={s.emptyState}>
+          <span style={s.emptyIcon}>◀</span>
+          <p style={s.emptyTitle}>Connect your wallet</p>
+          <p style={s.emptySub}>Connect to view and claim your incoming payment streams.</p>
+        </div>
       </div>
     );
   }
 
   return (
-    <div style={styles.page}>
-      <h2 style={styles.heading}>Incoming Streams</h2>
+    <div style={s.page}>
+      <div style={s.pageHeader}>
+        <div>
+          <h2 style={s.pageTitle}>Incoming Streams</h2>
+        </div>
+        {claimableStreams.length > 0 && (
+          <button
+            style={{ ...s.pullAllBtn, opacity: isPulling ? 0.5 : 1 }}
+            disabled={isPulling}
+            onClick={() => pullAll(claimableStreams.map((x) => x.id))}
+          >
+            {isPulling
+              ? `Pulling ${pulled}/${total}…`
+              : `Pull all (${claimableStreams.length})`}
+          </button>
+        )}
+      </div>
 
       {pendingTotal > 0n && (
-        <div style={styles.banner}>
-          <span style={{ fontWeight: 600 }}>
-            {Number(formatUnits(pendingTotal, 18)).toFixed(2)} MUSD
-          </span>{" "}
-          ready to pull
+        <div style={s.claimBanner}>
+          <div style={s.claimLeft}>
+            <span style={s.claimDot} />
+            <span style={s.claimLabel}>Ready to claim</span>
+          </div>
+          <span style={s.claimAmount}>
+            {Number(formatUnits(pendingTotal, 18)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })} MUSD
+          </span>
         </div>
       )}
 
       {myStreams && myStreams.length > 0 ? (
-        <div style={styles.grid}>
+        <div style={s.grid}>
           {myStreams.map(({ id, stream }) => (
             <StreamCard key={id.toString()} streamId={id} stream={stream} />
           ))}
         </div>
       ) : (
-        <div style={styles.empty}>
-          <p>No incoming streams.</p>
-          <p style={{ fontSize: "0.875rem", color: "#9ca3af" }}>
-            Share your address with a sender to receive recurring MUSD payments.
-          </p>
+        <div style={s.emptyState}>
+          <span style={s.emptyIcon}>◀</span>
+          <p style={s.emptyTitle}>No incoming streams</p>
+          <p style={s.emptySub}>Share your address with a sender to start receiving recurring MUSD payments.</p>
         </div>
       )}
     </div>
   );
 }
 
-const styles = {
-  page: { padding: "1.5rem", maxWidth: "900px", margin: "0 auto" },
-  heading: { margin: "0 0 1.25rem", fontSize: "1.25rem", fontWeight: 700 },
-  banner: {
-    background: "#f0fdf4",
-    border: "1px solid #bbf7d0",
-    borderRadius: "0.5rem",
-    padding: "0.75rem 1rem",
-    marginBottom: "1.25rem",
-    color: "#15803d",
-    fontSize: "0.875rem",
+const s: Record<string, React.CSSProperties> = {
+  page: {
+    padding: "1.75rem 1.5rem",
+    maxWidth: "1000px",
+    margin: "0 auto",
   },
-  grid: { display: "grid" as const, gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: "1rem" },
-  empty: { padding: "2rem", textAlign: "center" as const, color: "#6b7280", border: "1px dashed #e5e7eb", borderRadius: "0.75rem" },
+  pageHeader: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: "1.25rem",
+  },
+  pageTitle: {
+    margin: 0,
+    fontFamily: "'Syne', sans-serif",
+    fontWeight: 700,
+    fontSize: "1.125rem",
+    color: "#e8eaf0",
+    letterSpacing: "-0.01em",
+  },
+  pullAllBtn: {
+    padding: "0.5rem 1rem",
+    background: "#10b98118",
+    border: "1px solid #10b98144",
+    borderRadius: "9999px",
+    color: "#10b981",
+    fontSize: "0.8125rem",
+    fontWeight: 700,
+    fontFamily: "'Syne', sans-serif",
+    cursor: "pointer",
+    transition: "opacity 0.15s",
+  },
+  claimBanner: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    padding: "0.75rem 1rem",
+    background: "#10b98108",
+    border: "1px solid #10b98122",
+    borderRadius: "0.625rem",
+    marginBottom: "1.25rem",
+  },
+  claimLeft: {
+    display: "flex",
+    alignItems: "center",
+    gap: "0.5rem",
+  },
+  claimDot: {
+    width: "7px",
+    height: "7px",
+    borderRadius: "50%",
+    background: "#10b981",
+    display: "inline-block",
+    animation: "pulse-amber 2s infinite",
+  },
+  claimLabel: {
+    fontFamily: "'IBM Plex Mono', monospace",
+    fontSize: "0.75rem",
+    color: "#10b981",
+    letterSpacing: "0.02em",
+  },
+  claimAmount: {
+    fontFamily: "'Syne', sans-serif",
+    fontWeight: 700,
+    fontSize: "0.9375rem",
+    color: "#10b981",
+  },
+  grid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))",
+    gap: "0.875rem",
+  },
+  emptyState: {
+    padding: "3rem 1.5rem",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    textAlign: "center",
+    gap: "0.5rem",
+    border: "1px dashed #1e2235",
+    borderRadius: "1rem",
+  },
+  emptyIcon: {
+    fontSize: "1.75rem",
+    color: "#10b981",
+    opacity: 0.3,
+    marginBottom: "0.25rem",
+  },
+  emptyTitle: {
+    margin: 0,
+    fontFamily: "'Syne', sans-serif",
+    fontWeight: 700,
+    fontSize: "0.9375rem",
+    color: "#8892a4",
+  },
+  emptySub: {
+    margin: 0,
+    fontFamily: "'IBM Plex Mono', monospace",
+    fontSize: "0.8125rem",
+    color: "#4a5568",
+    maxWidth: "320px",
+    lineHeight: 1.5,
+  },
 };

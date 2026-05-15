@@ -1,15 +1,34 @@
+import { createConfig, http } from "wagmi";
+import { mezoTestnet } from "@mezo-org/orangekit";
+import { connectorsForWallets } from "@rainbow-me/rainbowkit";
 import {
-  getConfig,
-  getDefaultWallets,
+  xverseWalletMezoTestnet,
+  unisatWalletMezoTestnet,
+  okxWalletMezoTestnet,
 } from "@mezo-org/passport";
+import { metaMaskWallet, injectedWallet } from "@rainbow-me/rainbowkit/wallets";
 
-// Use testnet wallets for development. Switch to getDefaultWallets("mainnet") for production.
-const wallets = getDefaultWallets("testnet");
+const connectors = connectorsForWallets(
+  [
+    {
+      groupName: "Bitcoin Wallets",
+      wallets: [xverseWalletMezoTestnet, unisatWalletMezoTestnet, okxWalletMezoTestnet],
+    },
+    {
+      groupName: "Browser Wallets",
+      wallets: [injectedWallet, metaMaskWallet],
+    },
+  ],
+  {
+    appName: "MUSD Streams",
+    projectId: "musd-streams-demo",
+  }
+);
 
-export const wagmiConfig = getConfig({
-  appName: "MUSD Streams",
-  // WalletConnect project ID — replace with a real project ID from https://cloud.walletconnect.com
-  walletConnectProjectId: "00000000000000000000000000000000",
-  mezoNetwork: "testnet",
-  wallets,
+export const wagmiConfig = createConfig({
+  chains: [mezoTestnet],
+  connectors,
+  transports: {
+    [mezoTestnet.id]: http("https://rpc.test.mezo.org"),
+  },
 });

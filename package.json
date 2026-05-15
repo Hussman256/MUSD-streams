@@ -7,13 +7,18 @@
     "test": "test"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "npx hardhat test",
+    "test:fork": "npx hardhat test test/e2e.fork.test.ts --network hardhat",
+    "deploy:testnet": "npx hardhat run scripts/deploy.ts --network mezotestnet",
+    "keeper:deploy": "tenderly actions deploy",
+    "keeper:build": "tenderly actions build"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox": "^6.1.2",
+    "@tenderly/actions": "^0.2.238",
     "dotenv": "^17.4.2",
     "hardhat": "^2.28.6",
     "ts-node": "^10.9.2",
